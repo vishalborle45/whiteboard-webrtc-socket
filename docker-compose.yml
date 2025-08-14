@@ -1,0 +1,22 @@
+version: "3.9"
+
+networks:
+  whiteboard:
+    driver: bridge
+
+services:
+  frontend:
+    image: vishalborle/whiteboard-frontend:latest   # build from local Dockerfile in ./frontend
+    ports:
+      - "80:80"
+    networks:
+      - whiteboard
+    restart: unless-stopped
+
+  backend:
+    image: vishalborle/whiteboard-backend:latest    # build from local Dockerfile in ./backend
+    ports:
+      - "8000:8000"
+    networks:
+      - whiteboard
+    restart: unless-stopped
