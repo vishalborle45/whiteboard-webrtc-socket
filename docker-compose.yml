@@ -1,22 +1,20 @@
 version: "3.9"
 
-networks:
-  whiteboard:
-    driver: bridge
+name: video-webrtc
 
 services:
   frontend:
-    image: vishalborle/whiteboard-frontend:latest   # build from local Dockerfile in ./frontend
+    image: vishalborle/video-webrtc-frontend:latest
+    container_name: video-webrtc-frontend
     ports:
-      - "80:80"
-    networks:
-      - whiteboard
+      - "5123:80"
     restart: unless-stopped
+    depends_on:
+      - backend
 
   backend:
-    image: vishalborle/whiteboard-backend:latest    # build from local Dockerfile in ./backend
+    image: vishalborle/video-webrtc-backend:latest
+    container_name: video-webrtc-backend
     ports:
       - "8000:8000"
-    networks:
-      - whiteboard
     restart: unless-stopped
