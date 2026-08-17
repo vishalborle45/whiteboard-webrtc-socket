@@ -8,7 +8,7 @@ export const UseSocket = () => {
 };
 
 export const Socketprovider = (props) => {
-  const socket = useMemo(() => io("http://65.2.190.13:8000"), []);
+  const socket = useMemo(() => io(import.meta.env.VITE_SERVER_URL), []);
 
   useEffect(() => {
     socket.on("connect", () => {

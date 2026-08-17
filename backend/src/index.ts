@@ -25,7 +25,9 @@ io.on("connection", (socket) => {
   socket.on("join-room", (data) => {
     const { roomId, emailId } = data || {};
     if (!roomId || !emailId) {
-      return socket.emit("error", { message: "roomId and emailId are required" });
+      return socket.emit("error", {
+        message: "roomId and emailId are required",
+      });
     }
 
     // Remove previous mapping for this email (if any)
@@ -46,14 +48,14 @@ io.on("connection", (socket) => {
     // send joined-room with other users in room (excluding this one)
     socket.emit("joined-room", {
       roomId,
-      users: Array.from(roomUsers).filter(u => u !== emailId),
+      users: Array.from(roomUsers).filter((u) => u !== emailId),
     });
 
     // notify others that new user joined
     socket.broadcast.to(roomId).emit("user-joined", { emailId });
   });
 
-  // handle offer/answer forwarding
+  // handle offer/answer forwarding (carries both data-channel and media negotiation)
   socket.on("offer", (data) => {
     const { offer, to, from, roomId } = data || {};
     const toSocketId = emailToSocketMap.get(to);
@@ -99,11 +101,10 @@ io.on("connection", (socket) => {
     socket.broadcast.to(roomId).emit("drawing-data", { stroke });
   });
 
-
-   socket.on('chat-message', ({ roomId, message, sender }) => {
-        const chatData = { sender, message, time: Date.now() };
-        io.to(roomId).emit('chat-message', chatData);
-    });
+  socket.on("chat-message", ({ roomId, message, sender }) => {
+    const chatData = { sender, message, time: Date.now() };
+    io.to(roomId).emit("chat-message", chatData);
+  });
 
   socket.on("disconnect", () => {
     const email = socketToEmailMap.get(socket.id);

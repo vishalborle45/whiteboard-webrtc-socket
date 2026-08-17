@@ -8,6 +8,7 @@ COPY package*.json ./
 RUN npm install
 COPY . .
 
+ENV VITE_SERVER_URL=http://localhost:8000
 
 RUN npm run build
 

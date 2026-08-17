@@ -12,7 +12,7 @@ function RoomPage() {
   const [searchParams] = useSearchParams();
   const email = searchParams.get("email");
   const [chatOpen, setChatOpen] = useState(false);
-    const username = email || `User${Math.floor(Math.random() * 1000)}`;
+  const username = email || `User${Math.floor(Math.random() * 1000)}`;
 
   const {
     peer,
@@ -22,20 +22,97 @@ function RoomPage() {
     addIceCandidate,
     onLocalIceCandidate, // register callback for local ice candidates
     connectionState,
+    remoteStream,
+    addLocalTracks,
   } = UsePeer();
 
   const canvasRef = useRef(null);
   const dataChannelRef = useRef(null);
   const targetEmailRef = useRef(null); // store who we're talking to for ICE forwarding
+  const localVideoRef = useRef(null);
+  const remoteVideoRef = useRef(null);
+  const localStreamRef = useRef(null);
+
   const [isChannelOpen, setIsChannelOpen] = useState(false);
   const [isConnected, setIsConnected] = useState(false);
   const [otherUserConnected, setOtherUserConnected] = useState(false);
+  const [micOn, setMicOn] = useState(true);
+  const [camOn, setCamOn] = useState(true);
+  const [mediaError, setMediaError] = useState(null);
+
+  // ---- Video meeting: capture local camera/mic and attach to the peer ----
+  useEffect(() => {
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: true,
+          audio: true,
+        });
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        localStreamRef.current = stream;
+        if (localVideoRef.current) {
+          localVideoRef.current.srcObject = stream;
+        }
+        // Attach tracks so they're included the next time an offer/answer is made
+        addLocalTracks(stream);
+      } catch (err) {
+        console.error("Error accessing camera/mic:", err);
+        setMediaError(
+          "Camera/microphone unavailable. You can still draw and chat.",
+        );
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      if (localStreamRef.current) {
+        localStreamRef.current.getTracks().forEach((t) => t.stop());
+        localStreamRef.current = null;
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Play the remote peer's video/audio once it arrives
+  useEffect(() => {
+    if (remoteVideoRef.current) {
+      remoteVideoRef.current.srcObject = remoteStream || null;
+    }
+  }, [remoteStream]);
+
+  const toggleMic = useCallback(() => {
+    const stream = localStreamRef.current;
+    if (!stream) return;
+    const track = stream.getAudioTracks()[0];
+    if (track) {
+      track.enabled = !track.enabled;
+      setMicOn(track.enabled);
+    }
+  }, []);
+
+  const toggleCam = useCallback(() => {
+    const stream = localStreamRef.current;
+    if (!stream) return;
+    const track = stream.getVideoTracks()[0];
+    if (track) {
+      track.enabled = !track.enabled;
+      setCamOn(track.enabled);
+    }
+  }, []);
 
   // Utility: send a structured message via dataChannel or fallback socket event
   const sendDrawingMessage = useCallback(
     (payload) => {
       const msg = JSON.stringify(payload);
-      if (dataChannelRef.current && dataChannelRef.current.readyState === "open") {
+      if (
+        dataChannelRef.current &&
+        dataChannelRef.current.readyState === "open"
+      ) {
         dataChannelRef.current.send(msg);
       } else {
         // Fallback: broadcast through socket so peers still get messages
@@ -44,7 +121,7 @@ function RoomPage() {
         }
       }
     },
-    [socket, roomId]
+    [socket, roomId],
   );
 
   // Setup handler for incoming data channel messages
@@ -96,7 +173,7 @@ function RoomPage() {
         }
       };
     },
-    [sendDrawingMessage]
+    [sendDrawingMessage],
   );
 
   // Register local ICE candidate forwarder
@@ -189,6 +266,8 @@ function RoomPage() {
         targetEmailRef.current = emailId; // we will send ICE to this user
         setupDataChannel(channel);
 
+        // local camera/mic tracks (if ready) were already attached via addLocalTracks,
+        // so this offer will carry both the whiteboard data channel and video/audio.
         const offer = await CreateOffer();
         socket.emit("offer", { offer, to: emailId, from: email, roomId });
       } catch (err) {
@@ -254,24 +333,32 @@ function RoomPage() {
       socket.off("ice-candidate");
       socket.off("user-left");
     };
-  }, [socket, peer, email, roomId, CreateOffer, CreateAnswer, setRemoteDescription, addIceCandidate, setupDataChannel]);
+  }, [
+    socket,
+    peer,
+    email,
+    roomId,
+    CreateOffer,
+    CreateAnswer,
+    setRemoteDescription,
+    addIceCandidate,
+    setupDataChannel,
+  ]);
 
   // When a stroke is made locally, send it
-  const handleStroke = useCallback(
-    async () => {
-      if (!canvasRef.current) return;
-      try {
-        const paths = await canvasRef.current.exportPaths();
-        const latestStroke = paths && paths.length ? paths[paths.length - 1] : null;
-        if (latestStroke) {
-          sendDrawingMessage({ type: "stroke", stroke: latestStroke });
-        }
-      } catch (err) {
-        console.error("Error exporting paths:", err);
+  const handleStroke = useCallback(async () => {
+    if (!canvasRef.current) return;
+    try {
+      const paths = await canvasRef.current.exportPaths();
+      const latestStroke =
+        paths && paths.length ? paths[paths.length - 1] : null;
+      if (latestStroke) {
+        sendDrawingMessage({ type: "stroke", stroke: latestStroke });
       }
-    },
-    [sendDrawingMessage]
-  );
+    } catch (err) {
+      console.error("Error exporting paths:", err);
+    }
+  }, [sendDrawingMessage]);
 
   const handleClear = useCallback(async () => {
     if (!canvasRef.current) return;
@@ -309,16 +396,87 @@ function RoomPage() {
               <p className="text-gray-600">User: {email}</p>
             </div>
             <div className="flex gap-2">
-              <span className={`px-3 py-1 rounded-full text-sm ${isConnected ? "bg-green-100 text-green-800" : "bg-yellow-100 text-yellow-800"}`}>
+              <span
+                className={`px-3 py-1 rounded-full text-sm ${isConnected ? "bg-green-100 text-green-800" : "bg-yellow-100 text-yellow-800"}`}
+              >
                 Room: {isConnected ? "Connected" : "Connecting..."}
               </span>
-              <span className={`px-3 py-1 rounded-full text-sm ${isChannelOpen ? "bg-green-100 text-green-800" : "bg-yellow-100 text-yellow-800"}`}>
+              <span
+                className={`px-3 py-1 rounded-full text-sm ${isChannelOpen ? "bg-green-100 text-green-800" : "bg-yellow-100 text-yellow-800"}`}
+              >
                 Peer: {isChannelOpen ? "Connected" : "Waiting..."}
               </span>
-              <span className={`px-3 py-1 rounded-full text-sm ${otherUserConnected ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-800"}`}>
-                {otherUserConnected ? "Other User Present" : "Waiting for others"}
+              <span
+                className={`px-3 py-1 rounded-full text-sm ${otherUserConnected ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-800"}`}
+              >
+                {otherUserConnected
+                  ? "Other User Present"
+                  : "Waiting for others"}
               </span>
             </div>
+          </div>
+
+          {/* Video meeting panel */}
+          <div
+            className="relative rounded-lg overflow-hidden bg-black mb-4"
+            style={{ height: "360px" }}
+          >
+            {remoteStream ? (
+              <video
+                ref={remoteVideoRef}
+                autoPlay
+                playsInline
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <div className="w-full h-full flex items-center justify-center text-gray-300 text-sm">
+                {otherUserConnected
+                  ? "Waiting for video..."
+                  : "No one else has joined yet"}
+              </div>
+            )}
+
+            {/* Local camera preview (picture-in-picture) */}
+            <div
+              className="absolute bottom-3 right-3 rounded-md overflow-hidden border-2 border-white shadow-lg bg-gray-800"
+              style={{ width: "160px", height: "120px" }}
+            >
+              {camOn ? (
+                <video
+                  ref={localVideoRef}
+                  autoPlay
+                  playsInline
+                  muted
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center text-gray-300 text-xs">
+                  Camera off
+                </div>
+              )}
+            </div>
+
+            {/* Mic / camera controls */}
+            <div className="absolute bottom-3 left-3 flex gap-2">
+              <button
+                onClick={toggleMic}
+                className={`px-3 py-2 rounded-full text-sm ${micOn ? "bg-gray-700 text-white" : "bg-red-600 text-white"}`}
+              >
+                {micOn ? "🎤 Mute" : "🔇 Unmute"}
+              </button>
+              <button
+                onClick={toggleCam}
+                className={`px-3 py-2 rounded-full text-sm ${camOn ? "bg-gray-700 text-white" : "bg-red-600 text-white"}`}
+              >
+                {camOn ? "📷 Stop Video" : "📷 Start Video"}
+              </button>
+            </div>
+
+            {mediaError && (
+              <div className="absolute top-3 left-3 right-3 bg-yellow-100 text-yellow-800 text-xs px-3 py-2 rounded">
+                {mediaError}
+              </div>
+            )}
           </div>
 
           <div className="border rounded-lg p-2 bg-gray-50">
@@ -327,7 +485,7 @@ function RoomPage() {
               strokeColor="#000"
               strokeWidth={2}
               width="100%"
-              height="600px"
+              height="500px"
               onStroke={handleStroke}
               style={{
                 border: "none",
@@ -338,32 +496,44 @@ function RoomPage() {
           </div>
 
           <div className="mt-4 flex justify-center gap-4">
-            <button onClick={handleClear} className="px-4 py-2 bg-red-500 text-white rounded hover:bg-red-600 transition-colors">
+            <button
+              onClick={handleClear}
+              className="px-4 py-2 bg-red-500 text-white rounded hover:bg-red-600 transition-colors"
+            >
               Clear Canvas
             </button>
-            <button onClick={handleUndo} className="px-4 py-2 bg-gray-500 text-white rounded hover:bg-gray-600 transition-colors">
+            <button
+              onClick={handleUndo}
+              className="px-4 py-2 bg-gray-500 text-white rounded hover:bg-gray-600 transition-colors"
+            >
               Undo
             </button>
           </div>
 
           <div className="flex justify-between gap-2 mb-4 mt-4">
-            <span className={`px-3 py-1 rounded-full text-sm ${connectionState === "connected" ? "bg-green-100 text-green-800" : connectionState === "connecting" ? "bg-yellow-100 text-yellow-800" : "bg-red-100 text-red-800"}`}>
+            <span
+              className={`px-3 py-1 rounded-full text-sm ${connectionState === "connected" ? "bg-green-100 text-green-800" : connectionState === "connecting" ? "bg-yellow-100 text-yellow-800" : "bg-red-100 text-red-800"}`}
+            >
               WebRTC: {connectionState}
             </span>
-               <button
-                style={{
-                    padding: '10px', background: '#333', color: '#fff', borderRadius: '8px'
-                }}
-                onClick={() => setChatOpen(true)}
+            <button
+              style={{
+                padding: "10px",
+                background: "#333",
+                color: "#fff",
+                borderRadius: "8px",
+              }}
+              onClick={() => setChatOpen(true)}
             >
-                💬 Chat
+              💬 Chat
             </button>
           </div>
-      </div>
         </div>
-        {/* Chat Component */}
-        {chatOpen && <Chat username={username} onClose={() => setChatOpen(false)} />}
-
+      </div>
+      {/* Chat Component */}
+      {chatOpen && (
+        <Chat username={username} onClose={() => setChatOpen(false)} />
+      )}
     </div>
   );
 }

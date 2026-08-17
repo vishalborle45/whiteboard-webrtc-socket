@@ -1,5 +1,13 @@
 // peer.js
-import React, { createContext, useContext, useEffect, useMemo, useRef, useState, useCallback } from "react";
+import React, {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useCallback,
+} from "react";
 
 const PeerContext = createContext(null);
 
@@ -12,6 +20,7 @@ export const UsePeer = () => useContext(PeerContext);
 
 export const PeerProvider = ({ children }) => {
   const [connectionState, setConnectionState] = useState("new");
+  const [remoteStream, setRemoteStream] = useState(null);
   const localIceCallbackRef = useRef(null);
 
   const peer = useMemo(() => {
@@ -40,6 +49,17 @@ export const PeerProvider = ({ children }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Receive remote audio/video tracks (video meeting) as they arrive
+  useEffect(() => {
+    peer.ontrack = (event) => {
+      const [stream] = event.streams;
+      setRemoteStream(stream);
+    };
+    return () => {
+      peer.ontrack = null;
+    };
+  }, [peer]);
+
   const CreateOffer = useCallback(async () => {
     try {
       const offer = await peer.createOffer();
@@ -62,28 +82,51 @@ export const PeerProvider = ({ children }) => {
     }
   }, [peer]);
 
-  const setRemoteDescription = useCallback(async (sdp) => {
-    try {
-      await peer.setRemoteDescription(new RTCSessionDescription(sdp));
-    } catch (err) {
-      console.error("setRemoteDescription error:", err);
-      throw err;
-    }
-  }, [peer]);
+  const setRemoteDescription = useCallback(
+    async (sdp) => {
+      try {
+        await peer.setRemoteDescription(new RTCSessionDescription(sdp));
+      } catch (err) {
+        console.error("setRemoteDescription error:", err);
+        throw err;
+      }
+    },
+    [peer],
+  );
 
-  const addIceCandidate = useCallback(async (candidate) => {
-    try {
-      if (!candidate) return;
-      await peer.addIceCandidate(new RTCIceCandidate(candidate));
-    } catch (err) {
-      console.error("addIceCandidate error:", err);
-      // swallow errors for intermittent candidate timing issues
-    }
-  }, [peer]);
+  const addIceCandidate = useCallback(
+    async (candidate) => {
+      try {
+        if (!candidate) return;
+        await peer.addIceCandidate(new RTCIceCandidate(candidate));
+      } catch (err) {
+        console.error("addIceCandidate error:", err);
+        // swallow errors for intermittent candidate timing issues
+      }
+    },
+    [peer],
+  );
 
   const onLocalIceCandidate = useCallback((cb) => {
     // pass null to clear
     localIceCallbackRef.current = cb;
+  }, []);
+
+  // Attach local camera/mic tracks to the peer connection so they are
+  // included in the next offer/answer (video meeting support).
+  const addLocalTracks = useCallback(
+    (stream) => {
+      if (!stream) return;
+      stream.getTracks().forEach((track) => {
+        peer.addTrack(track, stream);
+      });
+    },
+    [peer],
+  );
+
+  // Stop sending our tracks and reset the remote stream (e.g. on leave/unmount)
+  const clearRemoteStream = useCallback(() => {
+    setRemoteStream(null);
   }, []);
 
   // cleanup on unmount
@@ -105,6 +148,9 @@ export const PeerProvider = ({ children }) => {
         addIceCandidate,
         onLocalIceCandidate,
         connectionState,
+        remoteStream,
+        addLocalTracks,
+        clearRemoteStream,
       }}
     >
       {children}
